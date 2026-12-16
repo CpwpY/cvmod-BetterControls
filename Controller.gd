@@ -11,8 +11,11 @@ extends Node
 const LAYOUT_PATH := "user://BetterControls_layout.json"
 ## 旧版（开盘 / KaiPan）的布局文件，用于迁移
 const LEGACY_LAYOUT_PATH := "user://KaiPan_layout.json"
+## 布局/设置的备份：主文件丢失或损坏时恢复，旧版卸载钩子不会删除它
+const LAYOUT_BACKUP_PATH := "user://BetterControls_layout.backup.json"
 ## 轨迹宽度设置
 const UI_SETTING_FILE := "user://BetterControls_ui.json"
+const UI_SETTING_BACKUP_FILE := "user://BetterControls_ui.backup.json"
 const TAG := "[BetterControls]"
 
 const KIND_HOLD := "hold"
@@ -203,25 +206,40 @@ func _apply_trail_width() -> void:
 # ---------------------------- 宽度设置持久化 ----------------------------
 
 func _load_ui_settings() -> void:
-	if not FileAccess.file_exists(UI_SETTING_FILE):
-		return
-	var f := FileAccess.open(UI_SETTING_FILE, FileAccess.READ)
-	if f == null:
-		return
-	var d = JSON.parse_string(f.get_as_text())
-	f.close()
-	if d is Dictionary:
-		if d.has("start"):
-			_trail_w_start = clampf(float(d["start"]), _trail_min_w, _trail_max_w)
-		if d.has("end"):
-			_trail_w_end = clampf(float(d["end"]), _trail_min_w, _trail_max_w)
+	var d := _read_json_dict([UI_SETTING_FILE, UI_SETTING_BACKUP_FILE])
+	if d.has("start"):
+		_trail_w_start = clampf(float(d["start"]), _trail_min_w, _trail_max_w)
+	if d.has("end"):
+		_trail_w_end = clampf(float(d["end"]), _trail_min_w, _trail_max_w)
 
 
 func _save_ui_settings() -> void:
-	var f := FileAccess.open(UI_SETTING_FILE, FileAccess.WRITE)
+	var txt := JSON.stringify({"start": _trail_w_start, "end": _trail_w_end}, "\t")
+	_write_text(UI_SETTING_FILE, txt)
+	_write_text(UI_SETTING_BACKUP_FILE, txt)
+
+
+func _read_json_dict(paths: Array) -> Dictionary:
+	# 依次尝试主文件、备份、旧版文件；第一个能解析成 Dictionary 的文件生效。
+	for path in paths:
+		if not FileAccess.file_exists(path):
+			continue
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			continue
+		var txt := f.get_as_text()
+		f.close()
+		var parsed = JSON.parse_string(txt)
+		if parsed is Dictionary:
+			return parsed
+	return {}
+
+
+func _write_text(path: String, txt: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		return
-	f.store_string(JSON.stringify({"start": _trail_w_start, "end": _trail_w_end}, "\t"))
+	f.store_string(txt)
 	f.close()
 
 
@@ -410,18 +428,9 @@ func _all_default_positions() -> Dictionary:
 
 
 func _load_layout() -> Dictionary:
-	# 兼容旧版 mod（KaiPan）存下来的布局
-	var path := LAYOUT_PATH
-	if not FileAccess.file_exists(path) and FileAccess.file_exists(LEGACY_LAYOUT_PATH):
-		path = LEGACY_LAYOUT_PATH
-	if not FileAccess.file_exists(path):
-		return {}
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return {}
-	var data = JSON.parse_string(f.get_as_text())
-	f.close()
-	if not data is Dictionary:
+	# 兼容旧版 mod（KaiPan）存下来的布局；主文件损坏时回退到备份。
+	var data := _read_json_dict([LAYOUT_PATH, LAYOUT_BACKUP_PATH, LEGACY_LAYOUT_PATH])
+	if data.is_empty():
 		return {}
 	var out := {}
 	for k in data.keys():
@@ -451,11 +460,9 @@ func _save_layout() -> void:
 			"h": bool(_hidden.get(id, false)),
 		}
 	data["_opacity"] = _opacity
-	var f := FileAccess.open(LAYOUT_PATH, FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_string(JSON.stringify(data, "\t"))
-	f.close()
+	var txt := JSON.stringify(data, "\t")
+	_write_text(LAYOUT_PATH, txt)
+	_write_text(LAYOUT_BACKUP_PATH, txt)
 	print(TAG, " 布局已保存")
 
 
@@ -594,6 +601,7 @@ func _on_opacity_changed(value: float) -> void:
 	_apply_opacity()
 	if is_instance_valid(_lbl_opacity):
 		_lbl_opacity.text = "%d%%" % roundi(_opacity * 100.0)
+	_save_layout()
 
 
 func _place(id: String) -> void:
@@ -851,11 +859,10 @@ func _toggle_edit_key() -> void:
 
 
 func _reset_layout() -> void:
-	# 不删文件，直接写空对象：下次读出来就是 {}，等于全部回默认
-	var f := FileAccess.open(LAYOUT_PATH, FileAccess.WRITE)
-	if f != null:
-		f.store_string("{}")
-		f.close()
+	# 不删文件，直接写空对象：下次读出来就是 {}，等于全部回默认；
+	# 备份也一起写空，避免恢复时把旧布局又读回来。
+	_write_text(LAYOUT_PATH, "{}")
+	_write_text(LAYOUT_BACKUP_PATH, "{}")
 	_ensure_layout(true)
 	_selected = ""
 	_lbl_size.text = "已恢复默认"
@@ -870,6 +877,7 @@ func _on_size_changed(value: float) -> void:
 	_apply_label(_selected)
 	_place(_selected)
 	_refresh_selected_info()
+	_save_layout()
 
 
 func _refresh_selected_info() -> void:
@@ -912,6 +920,7 @@ func _on_delete_pressed() -> void:
 	if b != null and is_instance_valid(b):
 		b.visible = false
 	_hidden[_selected] = true
+	_save_layout()
 	print(TAG, " 已删除按键: ", _selected)
 	_selected = ""
 	if _rename_edit != null and is_instance_valid(_rename_edit):
@@ -935,6 +944,7 @@ func _commit_rename() -> void:
 		_labels[_selected] = txt
 	_apply_label(_selected)
 	_refresh_selected_info()
+	_save_layout()
 
 
 # ============================ 输入 ============================
@@ -1138,6 +1148,8 @@ func _handle_edit_input(event: InputEvent) -> void:
 		return
 
 	if is_release:
+		if _edit_moved:
+			_save_layout()
 		if _edit_drag_id != "" and not _edit_moved:
 			# 点一下：选中，用来调大小 / 改名
 			_selected = _edit_drag_id
