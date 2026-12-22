@@ -10,6 +10,15 @@ extends "res://Unit/Player/Actions/FreeMan.gd"
 
 const CONTROLLER_FILE := "Controller.gd"
 const TAG := "[ModLoader]"
+const BPB_HOOK_GROUP := "perfect_block_skill_prehook"
+
+
+## 1.1.6：给其他 mod（如 BetterPerfectBlock）留技能键预拦截钩子；无 hook 时完全等于 super.skill()。
+func skill() -> bool:
+	for hook in get_tree().get_nodes_in_group(BPB_HOOK_GROUP):
+		if hook.has_method("intercept_skill") and bool(hook.call("intercept_skill", player)):
+			return false
+	return super.skill()
 
 
 func _ready() -> void:
