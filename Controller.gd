@@ -56,6 +56,11 @@ const SIZE_MAX := 180.0
 const OPACITY_MIN := 0.1
 const OPACITY_MAX := 1.0
 
+## 0.72.10 兼容：游戏改为「按 Jump 开完美格挡」，旧的空中向上冲刺开窗路径被移除。
+## 这里沿用旧版竖直判定（与 Vector2.UP 夹角 ≤35°），只负责让冲刺键复走官方 Jump 路径；
+## 是否合法仍由游戏 can_open_perfect_block() 决定，窗口时长/体力代价/同步全部用官方规则。
+const LEGACY_PERFECT_BLOCK_UP_DOT := 0.819152
+
 ## 发球持球时，这些出球动作统一改成「垫高球抛球」（AtkDig）
 const SERVE_TOSS_ACTIONS := ["AtkDig", "DefendDig", "PassBall", "DropBall", "SoftAtk", "HeavyAtk"]
 
@@ -1288,6 +1293,14 @@ func _do_dash() -> void:
 	var dir := md.normalized()
 	if GameCanvs.is_mirror:
 		dir.x *= -1.0
+	# 0.72.10 适配：旧版 p.dash(向上) 会在空中防守时顺带开完美格挡；新版 dash 已不开窗。
+	# 仅复刻旧冲刺开窗的前置条件（可冲刺、未受击、非下压、方向向上≤35°、游戏判定可开窗），
+	# 然后走 Game._input → Player.input 的 Jump 按下/松开；仍照常执行本次冲刺。
+	# 直接合成成对按下+松开，避免 jump_press/跳条悬挂；空中松开不会触发 jump()。
+	if p.has_method("can_open_perfect_block") and p.can_dash and not p.is_knocked_back and not p.is_down \
+			and dir.y <= -LEGACY_PERFECT_BLOCK_UP_DOT and p.can_open_perfect_block():
+		_send_action("Jump", true)
+		_send_action("Jump", false)
 	p.dash(dir)
 
 
