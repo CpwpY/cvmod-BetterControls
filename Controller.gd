@@ -1,5 +1,8 @@
 extends Node
-## 多指触控（BetterControls）— 手机端新操作方式，替代游戏的轮盘 / 箭头。
+## 多指触控（BetterControls 1.2.0）— 手机端新操作方式，替代游戏的轮盘 / 箭头。
+## 1.2.0 仅适配 0.73.0：后排规则下，后排球员在前排区起跳/空中的扣球与高球会被官方拦截；
+## 本 mod 的平扣/钉地板按钮和自由出球滑动在调用官方输入前检查 is_back_row_attack_blocked() 并让路，
+## 不再发起必被拒绝的 atk_rpc/按键（不影响前排/未启用后排规则的正常出球与后排上球）。
 ##
 ## 两种模式，跟随游戏的「辅助进攻」开关（SupportAtk）自动切换：
 ##   辅助进攻（true） → 12 键，无滑动
@@ -1187,6 +1190,11 @@ func _fire_def(def: Dictionary) -> void:
 	if str(def.get("action", "")) == "Dash":
 		_do_dash()
 		return
+	# 0.73.0 后排规则：平扣/钉地板是攻击动作；后排球员在前排区起跳或滞空时官方会拒绝，
+	# 这里直接让路，避免发送注定报错/空挥的动作。未启用后排规则时该方法恒 false。
+	var act := str(def.get("action", ""))
+	if (act == "SoftAtk" or act == "HeavyAtk") and _is_back_row_attack_blocked(Game.cur_player):
+		return
 
 	# 发球持球状态：任何出球键都当作「垫高球抛球」
 	if kind != KIND_HOLD and _should_serve_toss(def):
@@ -1248,6 +1256,9 @@ func _fire_swipe(vec: Vector2) -> void:
 		return
 
 	var dir := vec.normalized()
+	# 0.73.0：自由出球里只有右侧扣球/左上高球属于攻击动作；后排非法起跳让路，左下背传仍可正常垫球。
+	if (dir.x >= 0.0 or dir.y < 0.0) and _is_back_row_attack_blocked(p):
+		return
 	if dir.x < 0.0:
 		if dir.y < 0.0:
 			p.atk_rpc(Player.AtkType.HighPass)          # 起高球
@@ -1258,6 +1269,16 @@ func _fire_swipe(vec: Vector2) -> void:
 		if GameCanvs.is_mirror:
 			d.x *= -1.0
 		p.atk_rpc(Player.AtkType.Null, d)               # 扣球
+
+
+## 0.73.0 后排进攻规则：官方 Player.is_back_row_attack_blocked()（起跳瞬间所在区域为准）。
+## 旧版本没有该方法时返回 false，不改旧路径；在 0.73.0 默认设置（back_row_count=0）也恒 false。
+func _is_back_row_attack_blocked(p) -> bool:
+	if p == null or not is_instance_valid(p):
+		return false
+	if p.has_method("is_back_row_attack_blocked"):
+		return bool(p.call("is_back_row_attack_blocked"))
+	return false
 
 
 func _team_suffix() -> String:
